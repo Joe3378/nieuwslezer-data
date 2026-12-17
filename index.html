@@ -13,6 +13,7 @@ button{background:#222b2d;color:#f4f1e8;border:1px solid #617073;border-radius:1
 button.actief{outline:2px solid #f4d472}.status{margin:10px 0;color:#c7d0d2;font-size:.95rem}
 article{font-size:1.08rem;line-height:1.65}h2,h3{margin-top:1.4em}
 .zin{border-radius:.25rem;padding:.03rem .08rem}.zin.nu{background:#f4d472;color:#151515}
+.nieuws-start{font-weight:700;margin-top:1.25em}
 .meta{color:#aeb8ba;font-size:.9rem}
 </style>
 </head>
@@ -35,7 +36,7 @@ article{font-size:1.08rem;line-height:1.65}h2,h3{margin-top:1.4em}
 </main>
 <script>
 const feeds={nieuws:'dagelijks-nieuws.json',ai:'ai-briefing.json'};
-let actief='nieuws',items=[],index=0,bezig=false,gepauzeerd=false;
+let actief='nieuws',items=[],nieuwsStartIndices=[],index=0,bezig=false,gepauzeerd=false,spreekToken=0;
 
 const $=id=>document.getElementById(id);
 
@@ -53,17 +54,23 @@ function bouw(text){
     if(/^###\s+/.test(r)) html+='<h3 class="zin">'+esc(r.replace(/^###\s+/,''))+'</h3>';
     else if(/^##\s+/.test(r)) html+='<h2 class="zin">'+esc(r.replace(/^##\s+/,''))+'</h2>';
     else if(/^#\s+/.test(r)) html+='<h2 class="zin">'+esc(r.replace(/^#\s+/,''))+'</h2>';
-    else{
+    else if(/^\*\*\d+\.\s+/.test(r)){
+      const titel=r.replace(/^\*\*/,'').replace(/\*\*$/,'');
+      html+='<p class="nieuws-start"><span class="zin">'+esc(titel)+'</span></p>';
+    } else {
       const delen=r.split(/(?<=[.!?])\s+/);
-      html+='<p>'+delen.map(z=>'<span class="zin">'+esc(z)+'</span>').join(' ')+'</p>';
+      html+='<p>'+delen.map(z=>'<span class="zin">'+esc(z.replace(/^\*\*|\*\*$/g,''))+'</span>').join(' ')+'</p>';
     }
   }
   $('inhoud').innerHTML=html;
   items=[...document.querySelectorAll('.zin')];
+  nieuwsStartIndices=[];
+  items.forEach((el,i)=>{if(el.closest('.nieuws-start')) nieuwsStartIndices.push(i);});
   index=0;
 }
 
 async function laad(type=actief){
+  stopAlles(false);
   actief=type;
   $('tab-nieuws').classList.toggle('actief',type==='nieuws');
   $('tab-ai').classList.toggle('actief',type==='ai');
@@ -89,7 +96,8 @@ function markeer(el){
   if(el){el.classList.add('nu');el.scrollIntoView({block:'center',behavior:'smooth'});}
 }
 
-function spreekVanaf(i){
+function spreekVanaf(i,token=spreekToken){
+  if(token!==spreekToken)return;
   if(i>=items.length){stopAlles();return;}
   index=i;bezig=true;gepauzeerd=false;
   const el=items[index];
@@ -99,25 +107,41 @@ function spreekVanaf(i){
   const stemmen=speechSynthesis.getVoices();
   const nl=stemmen.find(v=>v.lang&&v.lang.toLowerCase().startsWith('nl'));
   if(nl)u.voice=nl;
-  u.onend=()=>{if(bezig&&!gepauzeerd)spreekVanaf(index+1)};
-  u.onerror=()=>{if(bezig)spreekVanaf(index+1)};
-  speechSynthesis.cancel();
+  u.onend=()=>{if(token===spreekToken&&bezig&&!gepauzeerd)spreekVanaf(index+1,token)};
+  u.onerror=()=>{if(token===spreekToken&&bezig&&!gepauzeerd)spreekVanaf(index+1,token)};
   speechSynthesis.speak(u);
   $('lees').textContent='Pauze';
 }
 
-function stopAlles(){
-  bezig=false;gepauzeerd=false;speechSynthesis.cancel();markeer(null);$('lees').textContent='Voorlezen';
+function stopAlles(wisMarkering=true){
+  spreekToken++;
+  bezig=false;gepauzeerd=false;
+  speechSynthesis.cancel();
+  if(wisMarkering)markeer(null);
+  $('lees').textContent='Voorlezen';
 }
+
+function volgendeNieuwsitem(){
+  if(!items.length)return;
+  const volgende=nieuwsStartIndices.find(i=>i>index);
+  if(volgende===undefined)return;
+  spreekToken++;
+  speechSynthesis.cancel();
+  bezig=false;gepauzeerd=false;
+  index=volgende;
+  const token=spreekToken;
+  setTimeout(()=>spreekVanaf(volgende,token),80);
+}
+
 $('lees').onclick=()=>{
-  if(!bezig){spreekVanaf(index);return;}
+  if(!bezig){const token=spreekToken;spreekVanaf(index,token);return;}
   if(!gepauzeerd){speechSynthesis.pause();gepauzeerd=true;$('lees').textContent='Verder';}
   else{speechSynthesis.resume();gepauzeerd=false;$('lees').textContent='Pauze';}
 };
-$('volgende').onclick=()=>{if(items.length){speechSynthesis.cancel();spreekVanaf(Math.min(index+1,items.length-1));}};
-$('stop').onclick=stopAlles;
-$('tab-nieuws').onclick=()=>{stopAlles();laad('nieuws')};
-$('tab-ai').onclick=()=>{stopAlles();laad('ai')};
+$('volgende').onclick=volgendeNieuwsitem;
+$('stop').onclick=()=>stopAlles(true);
+$('tab-nieuws').onclick=()=>laad('nieuws');
+$('tab-ai').onclick=()=>laad('ai');
 window.addEventListener('load',()=>laad('nieuws'));
 </script>
 </body>
