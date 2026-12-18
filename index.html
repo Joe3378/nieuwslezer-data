@@ -14,7 +14,7 @@ button.actief{outline:2px solid #f4d472}.status{margin:10px 0;color:#c7d0d2;font
 article{font-size:1.08rem;line-height:1.65}h2,h3{margin-top:1.4em}
 .zin{border-radius:.25rem;padding:.03rem .08rem}.zin.nu{background:#f4d472;color:#151515}
 .nieuws-start{font-weight:700;margin-top:1.25em}
-.meta{color:#aeb8ba;font-size:.9rem}
+.meta{color:#aeb8ba;font-size:.9rem}.bron{overflow-wrap:anywhere;margin:.4em 0 1em}.bron a,article a{color:#a8d6ed}.bron a:visited,article a:visited{color:#c3c1dd}hr{border:0;border-top:1px solid #445;margin:1.4em 0}
 </style>
 </head>
 <body>
@@ -41,25 +41,78 @@ let actief='nieuws',items=[],nieuwsStartIndices=[],index=0,bezig=false,gepauzeer
 const $=id=>document.getElementById(id);
 
 function schoon(s=''){
-  return s.replace(/<caption>(.*?)<\/caption>/gis,'$1')
+  return s.replace(/<caption\b[^>]*>([\s\S]*?)<\/caption>/gi,(_,t)=>'\n'+(bronregel(t.trim())?t.trim():'Bronnen: '+t.trim())+'\n')
           .replace(/^\[P\]\s*/,'')
           .trim();
 }
 function esc(s=''){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
+function bronregel(s){
+  const r=s.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+)?/,'').replace(/[*_]/g,'').trim();
+  return /^(?:(?:geraadpleegde\s+)?bron(?:nen)?(?:\s+(?:vandaag|geraadpleegd|en links))?|bronvermelding(?:en)?|sources?|referenties)\s*(?::|$)/i.test(r)
+      || /^bronnen\s+zijn\s+geraadpleegd\b/i.test(r)
+      || /^(?:https?:\/\/\S+|\[.+\]\(https?:\/\/\S+\))\s*\.?$/i.test(r);
+}
+
+function inlineHtml(s){
+  const links=/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+(?:\([^\s()]*\)[^\s)]*)?)\)|(https?:\/\/[^\s<]+)/gi;
+  let html='',pos=0;
+  const format=t=>esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/__([^_\n]+)__/g,'<strong>$1</strong>')
+    .replace(/\*([^*\n]+)\*/g,'<em>$1</em>')
+    .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?])/g,'$1<em>$2</em>');
+  for(const m of s.matchAll(links)){
+    html+=format(s.slice(pos,m.index));
+    let url=m[2]||m[3],staart='';
+    if(!m[2]){const tail=url.match(/[.,;!?]+$/);if(tail){staart=tail[0];url=url.slice(0,-staart.length);}}
+    const label=m[1]||url;
+    html+='<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"'+(m[3]?' class="url"':'')+'>'+ (m[1]?format(label):esc(label))+'</a>'+esc(staart);
+    pos=m.index+m[0].length;
+  }
+  return html+format(s.slice(pos));
+}
+
+function spreektekst(s=''){
+  return s.replace(/[\uE200-\uE2FF][^\uE201]*\uE201/g,' ')
+          .replace(/\[(?:\^?\d+|\d+(?:\s*[,–-]\s*\d+)+)\]/g,' ')
+          .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/gi,'$1')
+          .replace(/https?:\/\/\S+/gi,' ')
+          .replace(/[\[\](){}]/g,' ')
+          .replace(/[*_\u0060#~|•]+/g,' ')
+          .replace(/(?:-{2,}|[–—]{1,})/g,', ')
+          .replace(/(^|\s)-(?=\s|$)/g,' ')
+          .replace(/\s+([,.;:!?])/g,'$1')
+          .replace(/\s+/g,' ')
+          .trim();
+}
+
 function bouw(text){
   const regels=schoon(text).split(/\n+/).map(x=>x.trim()).filter(Boolean);
-  let html='';
+  let html='',inBronnen=false;
+  function alinea(r){
+    const delen=r.split(/(?<=[.!?])\s+/);
+    return '<p>'+delen.map(z=>'<span'+(spreektekst(z)?' class="zin"':'')+'>'+inlineHtml(z)+'</span>').join(' ')+'</p>';
+  }
+  function bron(r){return '<p class="meta bron">'+inlineHtml(r.replace(/^#{1,6}\s+/,''))+'</p>';}
   for(const r of regels){
-    if(/^###\s+/.test(r)) html+='<h3 class="zin">'+esc(r.replace(/^###\s+/,''))+'</h3>';
-    else if(/^##\s+/.test(r)) html+='<h2 class="zin">'+esc(r.replace(/^##\s+/,''))+'</h2>';
-    else if(/^#\s+/.test(r)) html+='<h2 class="zin">'+esc(r.replace(/^#\s+/,''))+'</h2>';
-    else if(/^\*\*\d+\.\s+/.test(r)){
-      const titel=r.replace(/^\*\*/,'').replace(/\*\*$/,'');
-      html+='<p class="nieuws-start"><span class="zin">'+esc(titel)+'</span></p>';
-    } else {
-      const delen=r.split(/(?<=[.!?])\s+/);
-      html+='<p>'+delen.map(z=>'<span class="zin">'+esc(z.replace(/^\*\*|\*\*$/g,''))+'</span>').join(' ')+'</p>';
+    if(/^(?:-{3,}|\*{3,}|_{3,})$/.test(r)){html+='<hr>';continue;}
+    if(/^#{1,6}\s+/.test(r)) inBronnen=bronregel(r);
+    if(inBronnen||bronregel(r)){
+      html+=bron(r);
+      if(/^(?:\*{1,2})?(?:geraadpleegde\s+)?bron(?:nen)?(?:\s+(?:vandaag|geraadpleegd))?(?:\*{1,2})?\s*:?\s*$/i.test(r)) inBronnen=true;
+      continue;
+    }
+    if(/^###\s+/.test(r)) html+='<h3 class="zin">'+inlineHtml(r.replace(/^###\s+/,''))+'</h3>';
+    else if(/^#{1,2}\s+/.test(r)) html+='<h2 class="zin">'+inlineHtml(r.replace(/^#{1,2}\s+/,''))+'</h2>';
+    else {
+      const inlineBron=r.match(/\s+(?=(?:\*\*)?(?:Bron(?:nen)?|Bronvermelding)(?:\*\*)?\s*:)/i);
+      const regel=inlineBron?r.slice(0,inlineBron.index):r;
+      const kop=regel.match(/^\*\*([^*]+)\*\*(?:\s+|$)(.*)$/);
+      if(kop){
+        html+='<p class="nieuws-start"><span class="zin">'+inlineHtml(kop[1])+'</span></p>';
+        if(kop[2])html+=alinea(kop[2]);
+      }else html+=alinea(regel);
+      if(inlineBron)html+=bron(r.slice(inlineBron.index).trim());
     }
   }
   $('inhoud').innerHTML=html;
@@ -102,7 +155,9 @@ function spreekVanaf(i,token=spreekToken){
   index=i;bezig=true;gepauzeerd=false;
   const el=items[index];
   markeer(el);
-  const u=new SpeechSynthesisUtterance(el.textContent.trim());
+  const tekst=spreektekst(el.textContent);
+  if(!tekst){spreekVanaf(index+1,token);return;}
+  const u=new SpeechSynthesisUtterance(tekst);
   u.lang='nl-NL';u.rate=.9;
   const stemmen=speechSynthesis.getVoices();
   const nl=stemmen.find(v=>v.lang&&v.lang.toLowerCase().startsWith('nl'));
